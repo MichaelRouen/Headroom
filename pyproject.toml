@@ -133,7 +133,7 @@ image = [
     # declare requires-python<3.13). Use the successor `rapidocr` 3.x
     # core + `onnxruntime` engine; same ORT backend, just split into
     # two packages. Total install size and inference speed unchanged.
-    "rapidocr>=3.0,<4; python_version>='3.13'",
+    "rapidocr>=3.10.1,<4; python_version>='3.13'",
     "onnxruntime>=1.7,<2; python_version>='3.13'",
 ]
 # Report generation
