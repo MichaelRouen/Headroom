@@ -156,7 +156,7 @@ langchain = [
 ]
 # Agno agent framework integration
 agno = [
-    "agno>=1.0.0",
+    "agno>=3.3.6",
 ]
 # AWS Strands Agents SDK integration
 strands = [
