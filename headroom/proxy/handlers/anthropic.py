@@ -2305,9 +2305,26 @@ class AnthropicHandlerMixin:
             )
             # Resolve the request's actual provider TTL before tracker lookup:
             # get_or_create may sweep expired sessions on this request.
-            from headroom.transforms.cold_prefix import anthropic_cache_ttl_seconds
+            from headroom.proxy.route_advice import resolver_for
+            from headroom.transforms.cold_prefix import (
+                anthropic_cache_ttl_seconds,
+                previous_turn_cache_ttl,
+            )
 
-            _cc_ttl = anthropic_cache_ttl_seconds(model, original_client_messages, system_prompt)
+            # A translating backend (LiteLLM: Bedrock, Vertex, OpenRouter) does
+            # not forward a top-level cache_control, so its TTL never applies.
+            _top_cache_control = (
+                body.get("cache_control")
+                if force_direct
+                or resolver_for(self).for_request(
+                    request, upstream_url=upstream_base_url or self.ANTHROPIC_API_URL
+                )
+                is None
+                else None
+            )
+            _cc_ttl = anthropic_cache_ttl_seconds(
+                model, original_client_messages, system_prompt, _top_cache_control
+            )
             # Resolve the tracker by conversation lineage within the session id
             # (#2085): one model + system prompt spans a Claude Code session and
             # all its parallel subagents, so concurrent conversations share this
@@ -2340,6 +2357,10 @@ class AnthropicHandlerMixin:
             # policy is off (router ignores idle_seconds unless enabled) and near
             # 0 for back-to-back agent turns (cache still warm → no decay).
             idle_seconds = getattr(prefix_tracker, "_idle_seconds_at_fetch", 0.0)
+            # Liveness of the cached prefix runs on the TTL it was cached with.
+            _prev_cc_ttl = previous_turn_cache_ttl(
+                getattr(prefix_tracker, "_prev_cache_ttl_at_fetch", None), _cc_ttl
+            )
             if is_cache_mode(self.config.mode):
                 frozen_message_count = self._strict_previous_turn_frozen_count(
                     original_client_messages,
@@ -2363,7 +2384,7 @@ class AnthropicHandlerMixin:
                 "yes",
             ):
                 _cold_recompact_active = _cc_ttl is None or is_cold_prefix(
-                    prefix_tracker, ttl_seconds=_cc_ttl
+                    prefix_tracker, ttl_seconds=_prev_cc_ttl
                 )
                 if _cold_recompact_active:
                     logger.info(
@@ -2686,6 +2707,7 @@ class AnthropicHandlerMixin:
                                     request_id=request_id,
                                     compression_policy=compression_policy,
                                     cache_ttl_seconds=_cc_ttl,
+                                    previous_cache_ttl_seconds=_prev_cc_ttl,
                                     **proxy_pipeline_kwargs(self.config),
                                 ),
                                 lambda bg_result: comp_cache.update_from_result(
@@ -2734,6 +2756,7 @@ class AnthropicHandlerMixin:
                                             request_id=request_id,
                                             compression_policy=compression_policy,
                                             cache_ttl_seconds=_cc_ttl,
+                                            previous_cache_ttl_seconds=_prev_cc_ttl,
                                             skip_kompress=True,
                                             **proxy_pipeline_kwargs(self.config),
                                         ),
@@ -2788,6 +2811,7 @@ class AnthropicHandlerMixin:
                                         request_id=request_id,
                                         compression_policy=compression_policy,
                                         cache_ttl_seconds=_cc_ttl,
+                                        previous_cache_ttl_seconds=_prev_cc_ttl,
                                         **proxy_pipeline_kwargs(self.config),
                                     ),
                                     timeout=COMPRESSION_TIMEOUT_SECONDS,
@@ -2966,6 +2990,7 @@ class AnthropicHandlerMixin:
                                         request_id=request_id,
                                         compression_policy=compression_policy,
                                         cache_ttl_seconds=_cc_ttl,
+                                        previous_cache_ttl_seconds=_prev_cc_ttl,
                                         **proxy_pipeline_kwargs(self.config),
                                     ),
                                     timeout=COMPRESSION_TIMEOUT_SECONDS,
@@ -6894,7 +6919,7 @@ class AnthropicHandlerMixin:
             )
             model = params.get("model", "unknown")
             cache_ttl_seconds = anthropic_cache_ttl_seconds(
-                model, original_messages, params.get("system")
+                model, original_messages, params.get("system"), params.get("cache_control")
             )
 
             if _bypass or not license_ok:
